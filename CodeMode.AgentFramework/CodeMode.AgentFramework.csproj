@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PackageId>CodeMode.AgentFramework</PackageId>
+    <Version>0.1.0-preview.3</Version>
+    <Authors>CodeMode contributors</Authors>
+    <Title>CodeMode for Microsoft Agent Framework</Title>
+    <Description>Isolated TypeScript 7 tool orchestration with discovery, approval, replay and snippets for Microsoft Agent Framework.</Description>
+    <PackageTags>agent-framework;MAF;CodeAct;TypeScript;MCP;WebAssembly</PackageTags>
+    <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+    <PackageReleaseNotes>Public preview with TypeScript 7.1.2, reusable WebAssembly workers, tool discovery, host approvals, replay, and an agent skill.</PackageReleaseNotes>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IsPackable>true</IsPackable>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <DebugType>none</DebugType>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Worker/node_modules/**;Worker/dist/**</DefaultItemExcludes>
+    <WorkerRid>$(NETCoreSdkRuntimeIdentifier)</WorkerRid>
+    <WorkerFile>codemode-worker</WorkerFile>
+    <WorkerFile Condition="$(WorkerRid.StartsWith('win-'))">codemode-worker.exe</WorkerFile>
+    <BuildCodeModeWorker Condition="'$(BuildCodeModeWorker)' == '' and ($(WorkerRid.StartsWith('win-')) or $(WorkerRid.StartsWith('osx-')))">true</BuildCodeModeWorker>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Agents.AI.Harness" />
+    <None Include="../LICENSE.txt" Pack="true" PackagePath="/" />
+    <None Include="../skills/codemode/SKILL.md" Pack="true" PackagePath="skills/codemode/" />
+    <None Update="README.md" Pack="true" PackagePath="/" />
+    <None Update="Swift/CodeModeWorker.swift" Pack="true" PackagePath="swift/CodeModeWorker.swift" />
+    <None Update="buildTransitive/CodeMode.AgentFramework.targets" Pack="true" PackagePath="buildTransitive/CodeMode.AgentFramework.targets" />
+    <Content Include="Worker/dist/$(WorkerRid)/$(WorkerFile)" Link="$(WorkerFile)" Pack="true" PackagePath="runtimes/$(WorkerRid)/native/$(WorkerFile)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(BuildCodeModeWorker)' == 'true'" />
+    <WorkerSource Include="Worker/*.go;Worker/*.js;Worker/*.mjs;Worker/go.*;Worker/package*.json" />
+  </ItemGroup>
+  <Target Name="BuildWorker" BeforeTargets="PrepareForBuild" Inputs="@(WorkerSource)" Outputs="Worker/dist/$(WorkerRid)/$(WorkerFile)"
+          Condition="'$(BuildCodeModeWorker)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Exec WorkingDirectory="Worker" Command="node build.mjs $(WorkerRid)" />
+  </Target>
+  <Target Name="PackWorkers" BeforeTargets="_GetPackageFiles">
+    <Exec WorkingDirectory="Worker" Command="node build.mjs all" />
+    <ItemGroup>
+      <None Include="Worker/dist/win-x64/codemode-worker.exe" Condition="'$(WorkerRid)' != 'win-x64' or '$(BuildCodeModeWorker)' != 'true'" Pack="true" PackagePath="runtimes/win-x64/native/" />
+      <None Include="Worker/dist/win-arm64/codemode-worker.exe" Condition="'$(WorkerRid)' != 'win-arm64' or '$(BuildCodeModeWorker)' != 'true'" Pack="true" PackagePath="runtimes/win-arm64/native/" />
+      <None Include="Worker/dist/osx-x64/codemode-worker" Condition="'$(WorkerRid)' != 'osx-x64' or '$(BuildCodeModeWorker)' != 'true'" Pack="true" PackagePath="runtimes/osx-x64/native/" />
+      <None Include="Worker/dist/osx-arm64/codemode-worker" Condition="'$(WorkerRid)' != 'osx-arm64' or '$(BuildCodeModeWorker)' != 'true'" Pack="true" PackagePath="runtimes/osx-arm64/native/" />
+      <None Include="Worker/dist/notices/*.txt" Pack="true" PackagePath="notices/" />
+    </ItemGroup>
+  </Target>
+</Project>

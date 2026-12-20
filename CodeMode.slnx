@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="CodeMode.AgentFramework/CodeMode.AgentFramework.csproj" />
+  <Project Path="CodeMode.AgentFramework.Tests/CodeMode.AgentFramework.Tests.csproj" />
+</Solution>

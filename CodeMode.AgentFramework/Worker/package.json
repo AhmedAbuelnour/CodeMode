@@ -1,0 +1,8 @@
+{
+  "name": "codemode-worker-build",
+  "private": true,
+  "dependencies": {
+    "@typescript/typescript-wasip1-wasm": "7.1.2",
+    "quickjs-wasi": "3.10.0"
+  }
+}

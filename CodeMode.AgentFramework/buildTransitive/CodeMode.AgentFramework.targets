@@ -1,0 +1,8 @@
+<Project>
+  <Target Name="SetCodeModeExecutable" AfterTargets="Build;Publish" Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+    <ItemGroup>
+      <_CodeModeExecutable Include="$(TargetDir)codemode-worker;$(TargetDir)runtimes/osx-*/native/codemode-worker;$(PublishDir)codemode-worker;$(PublishDir)runtimes/osx-*/native/codemode-worker" />
+    </ItemGroup>
+    <Exec Command="chmod +x &quot;%(_CodeModeExecutable.FullPath)&quot;" Condition="Exists('%(_CodeModeExecutable.FullPath)')" />
+  </Target>
+</Project>

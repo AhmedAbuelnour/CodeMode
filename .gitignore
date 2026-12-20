@@ -1,0 +1,11 @@
+bin/
+obj/
+node_modules/
+dist/
+TestResults/
+*.nupkg
+*.snupkg
+*.user
+.vs/
+.DS_Store
+artifacts/

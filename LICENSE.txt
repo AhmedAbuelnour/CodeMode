@@ -1,0 +1,21 @@
+Freeware License
+
+Copyright (c) 2026 ADLC
+
+This software (the "Software") is distributed as freeware. You are granted a
+non-exclusive, royalty-free right to use and redistribute the Software, in its
+original unmodified form, free of charge, for personal or commercial purposes,
+provided that:
+
+1. This license and the above copyright notice are included with all copies or
+   redistributions of the Software; and
+2. The Software is not sold for a fee on its own. It may be bundled with other
+   products provided it remains free of charge.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
