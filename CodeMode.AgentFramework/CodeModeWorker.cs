@@ -83,7 +83,8 @@ public sealed class CodeModeWorker(string? executable = null) : IAsyncDisposable
         await gate.WaitAsync(token);
         try
         {
-            await StartAsync(token);
+            try { await StartAsync(token); }
+            catch (Exception e) when (!token.IsCancellationRequested) { throw new WorkerStartException(e); }
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
             limit.CancelAfter(timeout);
             var ct = limit.Token;
@@ -168,4 +169,5 @@ internal static class Wire
     internal static JsonElement Value(object? value) => JsonSerializer.SerializeToElement(value, Json);
 }
 
+internal sealed class WorkerStartException(Exception inner) : Exception("The CodeMode worker could not start.", inner);
 internal sealed class GuestError(string message) : Exception(message);

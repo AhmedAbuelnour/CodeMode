@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing/fstest"
+	"time"
 
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/experimental"
@@ -43,6 +44,7 @@ type request struct {
 	Code, Declarations string
 	Paths              []string
 	MemoryMB, MaxCalls int
+	TimeoutMs          int64
 	Input              json.RawMessage
 }
 type message struct {
@@ -57,30 +59,49 @@ type worker struct {
 	ts       wazero.Runtime
 	compiled wazero.CompiledModule
 	cache    wazero.CompilationCache
-	in       *bufio.Scanner
+	in       <-chan []byte
 	out      *json.Encoder
 }
 
+// Extra time for the host to report its own timeout first.
+const timeoutGrace = 5 * time.Second
+
+// Read on a separate goroutine to notice a vanished host even while a script or the
+// compiler is busy. Nobody can receive a result after stdin closes, so exit at once.
+func readFrames() <-chan []byte {
+	frames := make(chan []byte)
+	go func() {
+		in := bufio.NewScanner(os.Stdin)
+		in.Buffer(make([]byte, 65536), maxFrame)
+		for in.Scan() {
+			frames <- bytes.Clone(in.Bytes())
+		}
+		os.Exit(0)
+	}()
+	return frames
+}
+
 func main() {
+	in := readFrames()
 	// Bound the extra compiler scratch space on machines with many CPUs.
 	ctx := experimental.WithCompilationWorkers(context.Background(), min(runtime.GOMAXPROCS(0), 12))
 	// Only a trusted host can supply a private directory for native code.
 	// Neither guest module receives the worker's environment or cache directory.
 	if dir := os.Getenv("CODEMODE_COMPILATION_CACHE"); filepath.IsAbs(dir) {
 		if cache, err := wazero.NewCompilationCacheWithDir(dir); err == nil {
-			if serve(ctx, cache) == nil {
+			if serve(ctx, cache, in) == nil {
 				return
 			}
 		}
 	}
-	if err := serve(ctx, wazero.NewCompilationCache()); err != nil {
+	if err := serve(ctx, wazero.NewCompilationCache(), in); err != nil {
 		panic(err)
 	}
 }
 
 // Only initialization failures may fall back to an in-memory cache. Never
 // restart the protocol once the host can have sent a request.
-func serve(ctx context.Context, cache wazero.CompilationCache) error {
+func serve(ctx context.Context, cache wazero.CompilationCache, in <-chan []byte) error {
 	defer cache.Close(ctx)
 	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithCompilationCache(cache).
 		WithMemoryLimitPages(4096).WithCloseOnContextDone(true))
@@ -107,18 +128,25 @@ func serve(ctx context.Context, cache wazero.CompilationCache) error {
 	defer mod.Close(ctx)
 	// Release the large temporary buffers from parallel startup before idling.
 	debug.FreeOSMemory()
-	w := worker{ctx, r, mod, cache, bufio.NewScanner(os.Stdin), json.NewEncoder(os.Stdout)}
-	w.in.Buffer(make([]byte, 65536), maxFrame)
+	w := worker{ctx, r, mod, cache, in, json.NewEncoder(os.Stdout)}
 	w.out.SetEscapeHTML(false)
 	if w.out.Encode(message{Op: "ready"}) != nil {
 		return nil
 	}
-	for w.in.Scan() {
+	for frame := range w.in {
 		var req request
-		if json.Unmarshal(w.in.Bytes(), &req) != nil || req.MaxCalls < 1 || req.MaxCalls > 4096 || req.MemoryMB < 8 || req.MemoryMB > 256 {
+		if json.Unmarshal(frame, &req) != nil || req.TimeoutMs < 0 || req.TimeoutMs > 3600_000 || req.MaxCalls < 1 || req.MaxCalls > 4096 || req.MemoryMB < 8 || req.MemoryMB > 256 {
 			return nil
 		}
+		// The host enforces the limit. This is a backstop for a host that cannot.
+		var backstop *time.Timer
+		if req.TimeoutMs > 0 {
+			backstop = time.AfterFunc(time.Duration(req.TimeoutMs)*time.Millisecond+timeoutGrace, func() { os.Exit(1) })
+		}
 		v, err := w.run(req)
+		if backstop != nil {
+			backstop.Stop()
+		}
 		if err != nil {
 			s := err.Error()
 			if len(s) > 4096 {

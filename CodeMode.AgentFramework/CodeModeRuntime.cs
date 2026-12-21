@@ -59,6 +59,18 @@ public sealed class CodeModeRuntime
 
     public CodeModeResult Reject(Guid executionId, int sequence) => End(Paused(executionId, sequence), ExecutionStatus.Rejected);
 
+    /// <summary>
+    /// End a run left in the Running state by a host crash, so that it can be rolled back or deleted. Reconcile entries that
+    /// did not complete first. Their outcome is unknown and rollback skips them. If the run is still active elsewhere,
+    /// its next journal write fails and it cannot dispatch another tool.
+    /// </summary>
+    public CodeModeResult EndInterrupted(Guid executionId)
+    {
+        var journal = Store.Get(executionId);
+        if (journal.Status != ExecutionStatus.Running) throw new InvalidOperationException("The execution is not running.");
+        return End(journal, ExecutionStatus.Failed, "The host ended an interrupted execution.");
+    }
+
     public void ExpirePaused()
     {
         foreach (var item in Store.Pending())
@@ -105,12 +117,17 @@ public sealed class CodeModeRuntime
         try
         {
             var request = new { j.Code, j.Input, declarations = catalog.Declarations, paths = catalog.Paths,
-                memoryMB = options.MemoryLimitMB, maxCalls = options.MaxToolCalls };
+                memoryMB = options.MemoryLimitMB, maxCalls = options.MaxToolCalls,
+                timeoutMs = (long)Math.Ceiling(options.ExecutionTimeout.TotalMilliseconds) };
             var value = await (options.Worker ?? CodeModeWorker.Shared).ExecuteAsync(request, options.ExecutionTimeout, run.HandleAsync, ct);
             run.VerifyCompleted();
             return End(j, ExecutionStatus.Completed, value: Bounded(value, options.MaxResultBytes));
         }
-        catch (Pause) { return End(j, ExecutionStatus.Paused); }
+        catch (Pause)
+        {
+            try { return End(j, ExecutionStatus.Paused); }
+            catch (GuestError e) { return End(j, ExecutionStatus.Failed, e.Message); } // The pending action does not fit in the journal.
+        }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             End(j, ExecutionStatus.Cancelled);
@@ -119,8 +136,13 @@ public sealed class CodeModeRuntime
         catch (Exception e)
         {
             activity?.SetStatus(ActivityStatusCode.Error, e.GetType().Name);
-            return End(j, ExecutionStatus.Failed, e is GuestError ? e.Message :
-                "Execution failed. Check the host audit before retrying any side effects.");
+            return e switch
+            {
+                GuestError => End(j, ExecutionStatus.Failed, e.Message),
+                WorkerStartException => End(j, ExecutionStatus.Failed, "The CodeMode worker could not start. No code ran in this attempt. The host must check its worker setup.")
+                    with { Exception = e.InnerException },
+                _ => End(j, ExecutionStatus.Failed, "Execution failed. Check the host audit before retrying any side effects.") with { Exception = e }
+            };
         }
         finally
         {
@@ -167,7 +189,7 @@ public sealed class CodeModeRuntime
             {
                 if (op != "record" || step.Path != path || !args.TryGetProperty("value", out var value))
                     throw new GuestError("A step may only compute a value. Keep tool calls outside it.");
-                step.Result = value;
+                step.Complete(value);
                 step = null;
                 store.Save(j);
                 return value;
@@ -183,8 +205,9 @@ public sealed class CodeModeRuntime
                 if (entry.Op != op || entry.Path != path || !JsonElement.DeepEquals(entry.Args, args) ||
                     entry.Function != binding?.Function.Name || entry.Fingerprint != binding?.Fingerprint)
                     throw new GuestError("Replay diverged. Check the arguments, tool definitions and step order.");
-                if (entry.Result is { } recorded)
+                if (entry.Completed)
                 {
+                    var recorded = entry.Value;
                     if (op == "run" && store.Snippet(path).Code != recorded.GetString())
                         throw new GuestError("Saved snippet changed during approval.");
                     return op == "step" ? Wire.Value(new { replay = true, value = recorded }) : recorded;
@@ -235,7 +258,7 @@ public sealed class CodeModeRuntime
             }
             else result = catalog.Discover(op, path, store);
 
-            entry.Result = Bounded(result, options.MaxIntermediateBytes);
+            entry.Complete(Bounded(result, options.MaxIntermediateBytes));
             store.Save(j);
             return result;
         }
@@ -252,13 +275,13 @@ public sealed class CodeModeRuntime
         {
             var e = j.Entries[i];
             if (e.Reverting) throw new InvalidOperationException("An interrupted rollback requires reconciliation.");
-            if (e.Reverted || e.Result == null || e.Function == null || !options.Revert.TryGetValue(e.Function, out var revert)) continue;
+            if (e.Reverted || !e.Completed || e.Function == null || !options.Revert.TryGetValue(e.Function, out var revert)) continue;
             var binding = catalog.Resolve(e.Path);
             if (e.Fingerprint != binding.Fingerprint) throw new InvalidOperationException("Changed tool definition.");
             cancellationToken.ThrowIfCancellationRequested();
             e.Reverting = true;
             Store.Save(j);
-            await revert(new(new(j.Id, i, binding.Function, e.Args, false, session), e.Result.Value), cancellationToken);
+            await revert(new(new(j.Id, i, binding.Function, e.Args, false, session), e.Value), cancellationToken);
             e.Reverted = true;
             e.Reverting = false;
             Store.Save(j);

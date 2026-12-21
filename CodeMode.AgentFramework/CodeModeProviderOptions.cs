@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Agents.AI;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace CodeMode.AgentFramework;
 
@@ -9,7 +10,11 @@ public enum CodeModeAccess { DirectOnly, Allow, RequireApproval }
 public enum ExecutionStatus { Running, Paused, Completed, Rejected, Failed, Cancelled, RolledBack, Expired }
 public sealed record PendingAction(int Sequence, string Tool, JsonElement Arguments);
 public sealed record CodeModeResult(Guid ExecutionId, ExecutionStatus Status, JsonElement? Value = null,
-    PendingAction? Pending = null, string? Error = null);
+    PendingAction? Pending = null, string? Error = null)
+{
+    /// <summary>Host-only diagnostics for an unexpected failure. May hold sensitive details. Never sent to the model or serialized.</summary>
+    [JsonIgnore] public Exception? Exception { get; init; }
+}
 public sealed record CodeModeCall(Guid ExecutionId, int Sequence, AIFunction Function, JsonElement Arguments,
     bool Approved, AgentSession? Session);
 public sealed record CodeModeRevert(CodeModeCall Call, JsonElement Result);

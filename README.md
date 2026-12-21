@@ -3,7 +3,7 @@
 Add a TypeScript tool to a .NET agent so it can process several authorized tool calls and return a compact result. The [package guide](CodeMode.AgentFramework/README.md) includes a runnable console sample, agent registration, host policy, approvals, replay and worker configuration.
 
 ```sh
-dotnet add package CodeMode.AgentFramework --version 0.1.0-preview.3
+dotnet add package CodeMode.AgentFramework --version 0.1.0-preview.4
 ```
 
 The client needs .NET 10 or later on Windows or macOS, x64 or ARM64. TypeScript 7.1.2 and QuickJS run in the bundled worker. The [agent skill](skills/codemode/SKILL.md) is optional and is also packed under `skills/codemode/`.
@@ -22,7 +22,7 @@ Windows and macOS builds produce the current host worker. Packing cross-compiles
 
 ## Native integrations
 
-The NuGet package includes `swift/CodeModeWorker.swift` and binaries under `runtimes/<rid>/native/`. A Swift host can launch the matching helper without .NET. The host owns tool declarations, authorization, callback routing, cancellation and persistence. Verify signatures and run a program from the final app bundle.
+The NuGet package includes `swift/CodeModeWorker.swift` and binaries under `runtimes/<rid>/native/`. A Swift host can launch the matching helper without .NET. The host owns tool declarations, authorization, callback routing, cancellation and persistence. Send `timeoutMs` with each request so that the worker stops itself if the host cannot. The worker also exits when its standard input closes, so keep that pipe open until you have read the result. Verify signatures and run a program from the final app bundle.
 
 ## Evaluate
 

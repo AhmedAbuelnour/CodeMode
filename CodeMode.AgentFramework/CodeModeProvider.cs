@@ -1,3 +1,4 @@
+#pragma warning disable MAAI001
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Agents.AI;
@@ -42,9 +43,20 @@ public sealed class CodeModeProvider : AIContextProvider
     internal IList<AITool> Visible(IList<AITool> tools)
     {
         if (options.Mode == CodeModeUsage.Auto && options.Policy == null) return tools;
-        var hidden = new ToolCatalog(options, applicationTools, []).Bindings
-            .Where(b => Hide(b.Function)).Select(b => b.Function.Name).ToHashSet(StringComparer.Ordinal);
-        return tools.Where(t => !hidden.Contains(t.Name)).ToList();
+        return Direct(tools, new ToolCatalog(options, applicationTools, [])).ToList();
+    }
+
+    private IEnumerable<AITool> Direct(IEnumerable<AITool> tools, ToolCatalog catalog)
+    {
+        var all = tools.ToArray();
+        var hidden = catalog.Bindings.Where(b => Hide(b.Function)).Select(b => b.Function.Name).ToHashSet(StringComparer.Ordinal);
+        // Reserved and ambiguous names never enter the catalog. If the policy demands approval for one,
+        // keep it direct but behind MAF's own approval. Functions are dispatched by name, so guard every namesake.
+        var guarded = all.OfType<AIFunction>().Concat(applicationTools)
+            .Where(f => options.Policy?.Invoke(f) == CodeModeAccess.RequireApproval).Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
+        return all.Where(t => !hidden.Contains(t.Name)).Select(t =>
+            t is AIFunction f && guarded.Contains(f.Name) && f.GetService<ApprovalRequiredAIFunction>() == null
+                ? new ApprovalRequiredAIFunction(f) : t);
     }
 
     // A CodeMode-managed approval must not leave an unguarded direct copy in the model's tools.
@@ -62,9 +74,8 @@ public sealed class CodeModeProvider : AIContextProvider
         var scope = GetScope(context.Session);
         scope.Provided = provided;
         var catalog = new ToolCatalog(options, applicationTools, provided);
-        var hidden = catalog.Bindings.Where(b => Hide(b.Function)).Select(b => b.Function.Name).ToHashSet(StringComparer.Ordinal);
         var code = new Function(this, context.Session, scope.Store, provided);
-        current.Tools = [.. existing.Where(t => !hidden.Contains(t.Name)), code];
+        current.Tools = [.. Direct(existing, catalog), code];
         string mode = options.Mode switch
         {
             CodeModeUsage.Auto => "Use a direct tool for a simple lookup. Prefer codemode for pagination, loops, joins, filtering, bulk reads and aggregation.",

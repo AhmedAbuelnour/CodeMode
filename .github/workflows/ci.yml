@@ -1,0 +1,33 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26.x
+          cache-dependency-path: CodeMode.AgentFramework/Worker/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: dotnet restore CodeMode.slnx --locked-mode
+      - run: dotnet test CodeMode.slnx -c Release --no-restore
+      - run: go vet ./...
+        working-directory: CodeMode.AgentFramework/Worker
+      - if: runner.os == 'macOS'
+        run: swiftc -typecheck CodeMode.AgentFramework/Swift/CodeModeWorker.swift

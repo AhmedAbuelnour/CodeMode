@@ -21,6 +21,7 @@ internal sealed partial class ToolCatalog
     {
         this.options = options;
         var app = functions.ToHashSet(ReferenceEqualityComparer.Instance);
+        List<(string Namespace, string Method, AIFunction Function, bool Explicit)> found = [];
         foreach (var group in functions.Concat(provided).Distinct<AIFunction>(ReferenceEqualityComparer.Instance).GroupBy(f => f.Name))
         {
             if (group.Count() != 1) continue; // Ambiguous bindings must never select a different permission wrapper.
@@ -35,6 +36,15 @@ internal sealed partial class ToolCatalog
                 if (!char.IsAsciiLetterLower(ns[0]) || Reserved.Contains(ns)) ns = "mcp_" + ns;
                 method = SafeIdentifier(parts[2]);
             }
+            found.Add((ns, method, function, explicitTool));
+        }
+        var shared = found.GroupBy(f => f.Namespace + "." + f.Method).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var (ns, name, function, explicitTool) in found)
+        {
+            string method = name;
+            // Names such as get-user and get_user clean up to one path. The exact name keeps it. Others get a stable suffix.
+            if (shared.Contains(ns + "." + name) && function.Name != (ns == "tools" ? name : $"mcp__{ns}__{name}"))
+                method += "_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(function.Name)))[..8].ToLowerInvariant();
             string path = ns + "." + method;
             var schema = function.JsonSchema;
             bool required = schema.ValueKind == JsonValueKind.Object && schema.TryGetProperty("required", out var req)
@@ -130,8 +140,10 @@ internal sealed partial class ToolCatalog
         {
             HashSet<string?> required = schema.TryGetProperty("required", out var req) && req.ValueKind == JsonValueKind.Array
                 ? [.. req.EnumerateArray().Select(s => s.GetString())] : [];
+            bool nullable = schema.TryGetProperty("type", out var kinds) && kinds.ValueKind == JsonValueKind.Array
+                && kinds.EnumerateArray().Any(k => k.ValueEquals("null"));
             return "{ " + string.Join("; ", props.EnumerateObject().Select(p =>
-                JsonSerializer.Serialize(p.Name) + (required.Contains(p.Name) ? ": " : "?: ") + TypeOf(p.Value, depth + 1))) + " }";
+                JsonSerializer.Serialize(p.Name) + (required.Contains(p.Name) ? ": " : "?: ") + TypeOf(p.Value, depth + 1))) + (nullable ? " } | null" : " }");
         }
         if (!schema.TryGetProperty("type", out var type)) return "any";
         string Simple(string? kind) => kind switch

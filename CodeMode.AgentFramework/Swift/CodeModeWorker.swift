@@ -55,6 +55,8 @@ public final class CodeModeWorker: @unchecked Sendable {
         stop()
         let process = Process()
         let toWorker = Pipe(), fromWorker = Pipe()
+        // A write after the worker stops must throw. The default SIGPIPE would end the host app.
+        guard fcntl(toWorker.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw Failure.stopped }
         process.executableURL = executable
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
         process.environment = ["TMPDIR": FileManager.default.temporaryDirectory.path]
@@ -88,7 +90,8 @@ public final class CodeModeWorker: @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
             defer { watchdog.cancel() }
             try write(["code": code, "input": input, "declarations": declarations, "paths": paths,
-                       "memoryMB": memoryMB, "maxCalls": maxCalls])
+                       "memoryMB": memoryMB, "maxCalls": maxCalls,
+                       "timeoutMs": Int((timeout * 1000).rounded(.up))])
             for sequence in 0...maxCalls {
                 let frame = try read()
                 guard let op = frame["op"] as? String else { throw Failure.invalidProtocol }
@@ -98,6 +101,7 @@ public final class CodeModeWorker: @unchecked Sendable {
                 case "call", "search", "describe", "run", "step", "record":
                     guard sequence < maxCalls, process.isRunning else { throw Failure.stopped }
                     let result = try invoke(op, frame["path"] as? String ?? "", frame["args"] ?? [:])
+                    guard process.isRunning else { throw Failure.stopped }
                     try write(["op": "result", "value": result])
                 default: throw Failure.invalidProtocol
                 }

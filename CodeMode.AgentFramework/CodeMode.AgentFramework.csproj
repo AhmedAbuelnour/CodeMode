@@ -2,13 +2,13 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <PackageId>CodeMode.AgentFramework</PackageId>
-    <Version>0.1.0-preview.3</Version>
+    <Version>0.1.0-preview.4</Version>
     <Authors>CodeMode contributors</Authors>
     <Title>CodeMode for Microsoft Agent Framework</Title>
     <Description>Isolated TypeScript 7 tool orchestration with discovery, approval, replay and snippets for Microsoft Agent Framework.</Description>
     <PackageTags>agent-framework;MAF;CodeAct;TypeScript;MCP;WebAssembly</PackageTags>
     <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
-    <PackageReleaseNotes>Public preview with TypeScript 7.1.2, reusable WebAssembly workers, tool discovery, host approvals, replay, and an agent skill.</PackageReleaseNotes>
+    <PackageReleaseNotes>Fixes approval and rollback for tools that return nothing. Puts reserved or duplicate-named tools behind approval when the policy requires it. Adds EndInterrupted and CodeModeResult.Exception. Workers stop when the host exits. Fixes store contention, retention order, name collisions and nullable object types.</PackageReleaseNotes>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IsPackable>true</IsPackable>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>

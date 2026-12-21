@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace CodeMode.AgentFramework;
@@ -9,7 +11,7 @@ namespace CodeMode.AgentFramework;
 public sealed partial class CodeModeStore
 {
     private readonly object gate = new();
-    private readonly Dictionary<string, byte[]> records = new(StringComparer.Ordinal);
+    private readonly OrderedDictionary<string, byte[]> records = new(StringComparer.Ordinal);
     private readonly string? root;
     private readonly byte[]? key;
     private const int MaxRecordBytes = 8 * 1024 * 1024;
@@ -37,7 +39,7 @@ public sealed partial class CodeModeStore
         if (root is null) return records.GetValueOrDefault(name);
         string path = Path.Combine(root, name + ".cm");
         if (!File.Exists(path)) return null;
-        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        using var input = Retry(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete));
         if (input.Length is < 28 or > MaxRecordBytes + 28) throw new InvalidDataException("Invalid CodeMode record.");
         byte[] data = new byte[(int)input.Length], plain = new byte[data.Length - 28];
         input.ReadExactly(data);
@@ -51,14 +53,29 @@ public sealed partial class CodeModeStore
         lock (gate) return Load(name) is { } data ? JsonSerializer.Deserialize<T>(data, Wire.Json) : null;
     }
 
+    // Another store instance or process may briefly hold the lease or the record. Wait instead of losing a tool result.
+    private static T Retry<T>(Func<T> open)
+    {
+        long start = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            try { return open(); }
+            catch (Exception e) when ((e is UnauthorizedAccessException || e.GetType() == typeof(IOException))
+                && Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(10))
+            {
+                Thread.Sleep(Random.Shared.Next(2, 20));
+            }
+        }
+    }
+
     // Cross-process compare-and-swap. A stale approval or a second operator cannot dispatch the same pending write.
     private void Write(string name, byte[]? data, long? expectedRevision = null)
     {
         if (data?.Length > MaxRecordBytes) throw new GuestError("Execution journal exceeds its byte limit.");
         lock (gate)
         {
-            using var lease = root == null ? null : new FileStream(Path.Combine(root, ".write.lock"),
-                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            using var lease = root == null ? null : Retry(() => new FileStream(Path.Combine(root, ".write.lock"),
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
             if (expectedRevision.HasValue && (Read<Journal>(name)?.Revision ?? 0) != expectedRevision)
                 throw new InvalidOperationException("The execution has already changed.");
             if (root == null)
@@ -68,7 +85,7 @@ public sealed partial class CodeModeStore
                 {
                     if (!records.ContainsKey(name) && (records.Count >= 128 || records.Values.Sum(v => v.Length) > 32 * 1024 * 1024))
                     {
-                        // In-memory retention only. Never silently discard a pending run or saved snippet.
+                        // In-memory retention only, oldest first. Never silently discard a pending run or saved snippet.
                         var oldest = records.Keys.Where(k => k.StartsWith("exec-", StringComparison.Ordinal))
                             .FirstOrDefault(k => Read<Journal>(k)?.Status is ExecutionStatus.Completed or ExecutionStatus.Failed
                                 or ExecutionStatus.Cancelled or ExecutionStatus.Rejected or ExecutionStatus.Expired or ExecutionStatus.RolledBack);
@@ -93,7 +110,7 @@ public sealed partial class CodeModeStore
                     stream.Write(payload);
                     stream.Flush(true);
                 }
-                File.Move(tmp, path, true);
+                Retry(() => { File.Move(tmp, path, true); return true; });
             }
             finally { File.Delete(tmp); }
         }
@@ -151,7 +168,7 @@ internal sealed class Journal
     public PendingAction? Pending { get; set; }
     public List<Entry> Entries { get; init; } = [];
     public CodeModeExecution Summary() => new(Id, Created, Status, Pending,
-        Entries.Select(e => new CodeModeAuditEntry(e.Op, e.Path, e.Result.HasValue, e.Reverted)).ToArray());
+        Entries.Select(e => new CodeModeAuditEntry(e.Op, e.Path, e.Completed, e.Reverted)).ToArray());
 }
 
 internal sealed class Entry
@@ -162,6 +179,11 @@ internal sealed class Entry
     public string? Function { get; init; }
     public string? Fingerprint { get; init; }
     public JsonElement? Result { get; set; }
+    // A JSON null result reads back as a missing one, so completion is recorded separately.
+    // Journals written before this flag existed count as complete only when they hold a result.
+    public bool Completed { get => field || Result.HasValue; set; }
+    [JsonIgnore] public JsonElement Value => Result ?? Wire.Value(null);
+    public void Complete(JsonElement value) { Result = value; Completed = true; }
     public bool Reverting { get; set; }
     public bool Reverted { get; set; }
 }

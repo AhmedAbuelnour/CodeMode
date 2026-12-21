@@ -20,7 +20,7 @@ async () => {
 }
 ```
 
-Discovery can be disabled. Use only a path confirmed by the host. Ordinary functions usually appear under `tools` and MCP functions use the connector namespace. For a dynamic path use `await codemode.call(path, args)`.
+Discovery can be disabled. Use only a path confirmed by the host. Ordinary functions usually appear under `tools` and MCP functions use the connector namespace. For a dynamic path use `await codemode.call(path, args)`. Similar tool names can carry a short suffix, so copy the path exactly as search returns it.
 
 ## Run a bounded program
 
@@ -44,5 +44,7 @@ The VM has no imports, shell, direct filesystem or network access. Keep secrets 
 
 - For `completed`, use the returned result. Preserve uncertainty and any gaps in the evidence.
 - For `paused`, stop and wait for the host to show the exact pending action and collect approval. Never grant approval, resubmit the program, or work around the pause.
-- For a type error, check the declared signature and correct the source. After timeouts, cancellations or failures, verify whether an action already ran before retrying. Avoid repeating any action with an uncertain outcome.
+- For a type error, check the declared signature and correct the source. A nullable object can be null or missing, so read it with `?.` and `??`.
+- If the error says the worker could not start, continue with direct tools where they are available and tell the user that the host setup needs attention. Changing the source will not help.
+- After timeouts, cancellations or failures, verify whether an action already ran before retrying. Avoid repeating any action with an uncertain outcome.
 - If replay is available, keep tool calls outside `codemode.step` and use a named step only for nondeterministic local values. Run saved snippets only when explicitly available to this session.

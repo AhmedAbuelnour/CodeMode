@@ -100,11 +100,11 @@ func (w *worker) run(req request) (value json.RawMessage, err error) {
 		if i >= req.MaxCalls {
 			return nil, errors.New("tool call budget exhausted")
 		}
-		if w.out.Encode(msg) != nil || !w.in.Scan() {
+		if w.out.Encode(msg) != nil {
 			return nil, errors.New("host stopped")
 		}
 		var reply message
-		if json.Unmarshal(w.in.Bytes(), &reply) != nil || reply.Op != "result" || reply.Value == nil {
+		if json.Unmarshal(<-w.in, &reply) != nil || reply.Op != "result" || reply.Value == nil {
 			return nil, errors.New("host refused call")
 		}
 		if msg.Op == "run" {
